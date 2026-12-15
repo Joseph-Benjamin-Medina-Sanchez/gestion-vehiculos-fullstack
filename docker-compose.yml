@@ -1,0 +1,84 @@
+services:
+  # ---------------------------------------------------------------------------
+  # 1. Servicio de Base de Datos Relacional (PostgreSQL 16)
+  # ---------------------------------------------------------------------------
+  db:
+    image: postgres:16-alpine
+    container_name: vehiculos-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${DB_USER:-vehiculos_user}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-vehiculos_pass}
+      POSTGRES_DB: ${DB_NAME:-vehiculos_db}
+    ports:
+      - "${DB_PORT:-5432}:5432"
+    volumes:
+      # Volumen nombrado para persistir datos al reiniciar o recrear contenedores
+      - vehiculos_pgdata:/var/lib/postgresql/data
+      # Script SQL de inicialización (se ejecuta automáticamente la primera vez)
+      - ./database/schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USER:-vehiculos_user} -d ${DB_NAME:-vehiculos_db}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    networks:
+      - backend-net
+
+  # ---------------------------------------------------------------------------
+  # 2. Servicio Backend (API REST con Node.js + Express + CORS)
+  # ---------------------------------------------------------------------------
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: vehiculos-backend
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      PORT: 3000
+      DB_HOST: db
+      DB_PORT: 5432
+      DB_USER: ${DB_USER:-vehiculos_user}
+      DB_PASSWORD: ${DB_PASSWORD:-vehiculos_pass}
+      DB_NAME: ${DB_NAME:-vehiculos_db}
+      CORS_ORIGIN: ${CORS_ORIGIN:-http://localhost:8080,http://127.0.0.1:8080}
+    ports:
+      - "${BACKEND_PORT:-3000}:3000"
+    networks:
+      - frontend-net
+      - backend-net
+
+  # ---------------------------------------------------------------------------
+  # 3. Servicio Frontend (Interfaz Web con Nginx)
+  # ---------------------------------------------------------------------------
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: vehiculos-frontend
+    restart: unless-stopped
+    depends_on:
+      - backend
+    ports:
+      - "${FRONTEND_PORT:-8080}:80"
+    networks:
+      - frontend-net
+
+# -----------------------------------------------------------------------------
+# Redes Docker: separan la capa pública (frontend) de la capa de datos (backend)
+# -----------------------------------------------------------------------------
+networks:
+  frontend-net:
+    driver: bridge
+  backend-net:
+    driver: bridge
+
+# -----------------------------------------------------------------------------
+# Volumen persistente gestionado por Docker
+# -----------------------------------------------------------------------------
+volumes:
+  vehiculos_pgdata:
+    driver: local
